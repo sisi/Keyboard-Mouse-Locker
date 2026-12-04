@@ -1,8 +1,8 @@
 # Keyboard Mouse Locker
 
-外出時にキーボードとマウスをロックし、ロック中に誰かが操作したら Slack / Discord に通知する、Windows 用のポータブルツールです。BlueLife KeyFreeze のような「画面はそのまま、入力だけブロックする」使い方に、Slack / Discord 通知を足したものです。
+外出時にキーボードとマウスをロックし、ロック中に誰かが操作したら Slack / Discord に通知する、Windows 用のポータブルツールです。
 
-- Windows 10 / 11 64bit、.NET 8、インストール不要（exe 1本、自己完結型）
+- Windows 10 / 11 64bit、.NET 8、インストール不要
 - 起動時はロックしない。ロック開始はトレイメニューとホットキーだけ
 - トレイアイコンはロック中も消えない。赤い錠前＝ロック中、緑の錠前＝解除中
 - ロック／解除時に音が鳴る（ロックと解除で音程が違う）。サイン波のやわらかい効果音で、音量は既定40%（設定で変更可）
@@ -152,17 +152,6 @@ exe と同じフォルダの `log.txt` に、ロック／解除、検知回数�
 - 「ロック中はトレイアイコンを非表示」を ON にすると、ロック中はトレイから解除できません。解除はホットキー（既定 `Ctrl+Alt+X`）だけになります。初めて使うときは OFF のまま試してください。
 - マウスポインタの非表示は、終了時・解除時に元に戻します。万が一ポインタが見えなくなったままの場合は、アプリを再起動して解除するか、PC を再起動してください。
 
-## ソースコードと GitHub でのビルド
-
-この zip にはソースコード一式（`*.cs`、`KeyboardMouseLocker.csproj`、`build.sh`、`.github/workflows/build-windows.yml`、`.gitignore`）も入っています。zip を解凍したフォルダをそのまま GitHub のリポジトリに push すれば使えます。
-
-GitHub Actions のワークフロー（`.github/workflows/build-windows.yml`）は、push / Pull Request / 手動実行のときに Windows 上でビルドします。
-
-- `windows-latest` + .NET 8 SDK で `dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true`
-- できた `KeyboardMouseLocker.exe` + `config.example.json` + `README.md` を Artifact（`KeyboardMouseLocker-windows`）としてアップロードします
-
-Actions の実行結果の「Artifacts」から zip をダウンロードできます。
-
 ## ビルド方法（開発者向け・ローカル）
 
 .NET 8 SDK が必要です。ソースのフォルダで次を実行します。
@@ -184,8 +173,3 @@ dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=
 - v1.0.3 (2026-12-02): 「ホットキーでロックはできるのに解除できない」不具合を修正。原因は、ロック中に Ctrl/Alt の keydown をフックで握りつぶすと OS に Ctrl/Alt が押されたことが伝わらず、`GetAsyncKeyState` が「押されていない」と返すため、解除キー(Ctrl+Alt+F)が検知できなくなっていた。ロックは解除中に押すので Ctrl/Alt が OS に届き検知できた、という非対称なバグだった。修飾キーの状態をフック内で自分で追うようにし、`GetAsyncKeyState` は補助だけにした。長押しのオートリピートで何度も切り替わらないよう、ホットキー本体の keydown は最初の1回だけ受け付けるようにした。
 - v1.0.2 (2026-12-02): v1.0.1 でも直っていなかった起動時の `EntryPointNotFoundException` を修正。原因は `GetModuleHandle` と同じで、`SetWindowsHookEx` にも実は `SetWindowsHookExW` しかなく、`LibraryImport` では W が付かなかったため。`LibraryImport` を全てやめ、`DllImport(CharSet.Unicode)` に戻した。フックの例外ログにスタックトレースも残すようにした。「ロック中はトレイアイコンを非表示」設定を追加（設定画面・config.json の `HideTrayIconWhenLocked`。ON のとき解除はホットキーのみになるので注意）。
 - v1.0.1 (2026-12-02): 起動直後に `System.EntryPointNotFoundException: GetModuleHandle` で落ちる不具合を修正。原因は `LibraryImport` が `GetModuleHandle` のエクスポート名に W を付けず、kernel32 には `GetModuleHandleW` しかないため。`EntryPoint="GetModuleHandleW"` を明示し、失敗時は hMod=0 でフックを再試行するようにした。フックの例外は起動時に握りつぶしてログに残すようにした。
-
-## 未検証の点
-
-- Linux 上でクロスコンパイルしたため、Windows 実機での実行確認はできていません。初めて使うときは、解除キー（既定 `Ctrl+Alt+X`）が効くことを、ロックする前に必ず試してください。
-- Slack への実際の送信も、この環境では確認できていません。設定画面のテスト送信で確認してください。
