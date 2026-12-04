@@ -1,0 +1,8 @@
+bin/
+obj/
+publish/
+config.json
+lock-notify.log
+*.user
+.vs/
+*.exe

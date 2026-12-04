@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <!-- Linux 上から Windows 向けにビルドするために必要 -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <AssemblyName>KeyboardMouseLocker</AssemblyName>
+    <RootNamespace>KeyboardMouseLocker</RootNamespace>
+    <AssemblyTitle>Keyboard Mouse Locker</AssemblyTitle>
+    <Product>Keyboard Mouse Locker</Product>
+    <Version>1.1.1</Version>
+    <Description>キーボード・マウスをロックし、ロック中の操作をSlack / Discordに通知するWindows用ツール</Description>
+  </PropertyGroup>
+
+</Project>

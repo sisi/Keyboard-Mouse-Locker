@@ -1,0 +1,21 @@
+{
+    "AggregateMinutes": 5,
+    "AllowMouseMovement": false,
+    "EnableLogging": true,
+    "HideMousePointer": false,
+    "HideTrayIconWhenLocked": false,
+    "DiscordWebhookUrl": "https://discord.com/api/webhooks/XXXX/XXXX",
+    "EnableDiscordNotifications": false,
+    "EnableSlackNotifications": true,
+    "Hotkey": "Ctrl+Alt+X",
+    "ShowToastNotifications": true,
+    "ShutdownDelaySeconds": 10,
+    "ShutdownOnPowerDisconnect": false,
+    "ShutdownOnWifiDisconnect": false,
+    "ShutdownTestMode": false,
+    "SoundVolumePercent": 40,
+    "LockKeyboard": true,
+    "LockMouseButtons": true,
+    "PlaySound": true,
+    "SlackWebhookUrl": "https://hooks.slack.com/triggers/XXXX/XXXX/XXXX"
+}
