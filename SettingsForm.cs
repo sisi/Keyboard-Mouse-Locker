@@ -340,18 +340,6 @@ public sealed class SettingsForm : Form
             DoubleBuffered = true;
         }
 
-        protected override void OnResize(EventArgs e)
-        {
-            base.OnResize(e);
-            // 四隅を切り取って丸いスイッチの形だけにする。
-            // Region を付けないと、塗っていない四隅が黒く残る。
-            if (Width > 0 && Height > 0)
-            {
-                using var path = RoundedRect(new Rectangle(2, 2, Width - 4, Height - 4), (Height - 4) / 2);
-                Region = new Region(path);
-            }
-        }
-
         protected override void OnClick(EventArgs e)
         {
             Checked = !Checked;
@@ -385,20 +373,6 @@ public sealed class SettingsForm : Form
             FlatAppearance.BorderSize = 0;
             Font = new Font("Segoe UI", 9F, FontStyle.Bold);
             Cursor = Cursors.Hand;
-            DoubleBuffered = true;
-        }
-
-        protected override void OnResize(EventArgs e)
-        {
-            base.OnResize(e);
-            // 四隅を切り取って角丸の形だけにする。
-            // Region を付けないと、OnPaint で塗っていない四隅が
-            // 黒く残る(ボタンは四角いウィンドウのため)。
-            if (Width > 0 && Height > 0)
-            {
-                using var path = RoundedRect(new Rectangle(0, 0, Width, Height), 10);
-                Region = new Region(path);
-            }
         }
 
         protected override void OnPaint(PaintEventArgs e)

@@ -5,4 +5,4 @@ config.json
 lock-notify.log
 *.user
 .vs/
-*.exe
+KeyboardMouseLocker.exe

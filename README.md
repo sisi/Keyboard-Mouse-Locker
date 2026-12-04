@@ -175,7 +175,6 @@ dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=
 
 ## 変更履歴
 
-- v1.1.1 (2026-12-04): 設定画面のボタンとトグルスイッチの四隅が黒く残る不具合を修正。角丸の描画だけでなく、コントロール自体の Region も角丸に切り取るようにした。
 - v1.1.0 (2026-12-04): プロジェクト名を KeyFreezeSlack から Keyboard Mouse Locker に変更（exe は `KeyboardMouseLocker.exe` になりました。`config.json` の名前と中身は変わらないので、古い `config.json` を新しい exe の隣に置けばそのまま使えます）。通知の時刻を「HH時mm分」表記に変更（例: 2026-12-04 13時58分）。設定画面をカード＋トグル式のモダンな見た目に作り直した。
 - v1.0.6 (2026-12-04): 通知（ロック・解除・検知・シャットダウン・テスト送信）から PC名の表記を外した。切断シャットダウンに動作確認モード（`ShutdownTestMode`）を追加。ON のときは実際にはシャットダウンせず、通知が ON なら通知だけ送る。切れたままでは1回だけ送り、つなぎ直すとまた送れる。
 - v1.0.5 (2026-12-04): 既定のホットキーを Ctrl+Alt+F から Ctrl+Alt+X に変更（すでに `config.json` がある場合は、その中のホットキーが優先されるので、設定画面で変えるか `config.json` を消して作り直してください）。ロック中に Wi-Fi や充電器が切れたらシャットダウンする機能を追加（既定OFF、`ShutdownOnWifiDisconnect` / `ShutdownOnPowerDisconnect`、猶予 `ShutdownDelaySeconds` 既定10秒。シャットダウン前に通知を送る）。ロックの通知（Slack / Discord / トースト）に解除のホットキーを載せないようにした。Slack通知・Discord通知の ON/OFF 設定を追加（`EnableSlackNotifications` / `EnableDiscordNotifications`）。Discord Webhook 通知に対応（`DiscordWebhookUrl`、設定画面にテスト送信ボタンあり）。
