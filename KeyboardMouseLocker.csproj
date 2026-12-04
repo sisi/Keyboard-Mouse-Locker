@@ -14,7 +14,7 @@
     <RootNamespace>KeyboardMouseLocker</RootNamespace>
     <AssemblyTitle>Keyboard Mouse Locker</AssemblyTitle>
     <Product>Keyboard Mouse Locker</Product>
-    <Version>1.1.0</Version>
+    <Version>1.1.2</Version>
     <Description>キーボード・マウスをロックし、ロック中の操作をSlack / Discordに通知するWindows用ツール</Description>
   </PropertyGroup>
 

@@ -3,11 +3,11 @@ using System.IO;
 
 namespace KeyboardMouseLocker;
 
-/// <summary>exe と同じフォルダの lock-notify.log に追記する。失敗してもアプリは落とさない。</summary>
+/// <summary>exe と同じフォルダの log.txt に追記する。失敗してもアプリは落とさない。</summary>
 public static class Logger
 {
     private static readonly object Sync = new();
-    private static string _logPath = Path.Combine(AppContext.BaseDirectory, "lock-notify.log");
+    private static string _logPath = Path.Combine(AppContext.BaseDirectory, "log.txt");
     private static bool _enabled = true;
 
     public static string LogPath => _logPath;
@@ -18,7 +18,7 @@ public static class Logger
     }
 
     // ログを残すかどうかの設定。OFF のときはファイルを作らない。
-    // 既にある lock-notify.log は自動では消さない。
+    // 既にある log.txt は自動では消さない。
     public static void SetEnabled(bool enabled)
     {
         _enabled = enabled;

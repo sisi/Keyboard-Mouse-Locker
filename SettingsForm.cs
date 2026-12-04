@@ -154,7 +154,7 @@ public sealed class SettingsForm : Form
         cy = 40;
         cy = AddToggleRow(cardSound, "ロック／解除時に音を鳴らす", _tglPlaySound, cy);
         cy = AddNumericRow(cardSound, "音の大きさ（%・既定40）", _numVolume, cy);
-        cy = AddToggleRow(cardSound, "ログを残す（lock-notify.log）", _tglEnableLogging, cy);
+        cy = AddToggleRow(cardSound, "ログを残す（log.txt）", _tglEnableLogging, cy);
         cy = AddToggleRow(cardSound, "Windowsトースト通知を出す", _tglShowToast, cy);
         cardSound.Height = cy + 12;
         y += cardSound.Height + 12;
@@ -172,7 +172,7 @@ public sealed class SettingsForm : Form
         // ---- まとめ通知 ----
         var cardAggregate = CreateCard("まとめ通知", y, 90);
         cy = 40;
-        cy = AddNumericRow(cardAggregate, "Slackまとめ通知の間隔（分）", _numAggregate, cy);
+        cy = AddNumericRow(cardAggregate, "まとめ通知の間隔（分）", _numAggregate, cy);
         cardAggregate.Height = cy + 12;
         y += cardAggregate.Height + 12;
 
@@ -340,6 +340,18 @@ public sealed class SettingsForm : Form
             DoubleBuffered = true;
         }
 
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            // 四隅を切り取って丸いスイッチの形だけにする。
+            // Region を付けないと、塗っていない四隅が黒く残る。
+            if (Width > 0 && Height > 0)
+            {
+                using var path = RoundedRect(new Rectangle(2, 2, Width - 4, Height - 4), (Height - 4) / 2);
+                Region = new Region(path);
+            }
+        }
+
         protected override void OnClick(EventArgs e)
         {
             Checked = !Checked;
@@ -373,6 +385,20 @@ public sealed class SettingsForm : Form
             FlatAppearance.BorderSize = 0;
             Font = new Font("Segoe UI", 9F, FontStyle.Bold);
             Cursor = Cursors.Hand;
+            DoubleBuffered = true;
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            // 四隅を切り取って角丸の形だけにする。
+            // Region を付けないと、OnPaint で塗っていない四隅が
+            // 黒く残る(ボタンは四角いウィンドウのため)。
+            if (Width > 0 && Height > 0)
+            {
+                using var path = RoundedRect(new Rectangle(0, 0, Width, Height), 10);
+                Region = new Region(path);
+            }
         }
 
         protected override void OnPaint(PaintEventArgs e)

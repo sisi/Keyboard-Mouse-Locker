@@ -2,7 +2,7 @@ bin/
 obj/
 publish/
 config.json
-lock-notify.log
+log.txt
 *.user
 .vs/
 KeyboardMouseLocker.exe

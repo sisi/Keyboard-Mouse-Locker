@@ -37,7 +37,7 @@ public sealed class AppConfig
     public int AggregateMinutes { get; set; } = 5;
     // true のときロック中はトレイアイコンを非表示にする（解除はホットキーのみ）。
     public bool HideTrayIconWhenLocked { get; set; } = false;
-    // false のとき lock-notify.log を作らない・書かない。
+    // false のとき log.txt を作らない・書かない。
     public bool EnableLogging { get; set; } = true;
     // false のときロック/解除の Windows トースト(バルーン)通知を出さない。
     public bool ShowToastNotifications { get; set; } = true;

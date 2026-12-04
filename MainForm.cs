@@ -61,7 +61,7 @@ public sealed class MainForm : Form
     {
         string baseDir = AppContext.BaseDirectory;
         string configPath = Path.Combine(baseDir, "config.json");
-        Logger.SetPath(Path.Combine(baseDir, "lock-notify.log"));
+        Logger.SetPath(Path.Combine(baseDir, "log.txt"));
 
         _config = AppConfig.Load(configPath);
         Logger.SetEnabled(_config.EnableLogging);
@@ -119,7 +119,7 @@ public sealed class MainForm : Form
             if (!_hooks.Install())
             {
                 MessageBox.Show(
-                    "キーボード／マウスのフックをインストールできませんでした。ログ (lock-notify.log) を確認してください。",
+                    "キーボード／マウスのフックをインストールできませんでした。ログ (log.txt) を確認してください。",
                     "Keyboard Mouse Locker", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             else
