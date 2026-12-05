@@ -9,9 +9,9 @@ public static class JstClock
 
     public static DateTime Now => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, TimeZone);
 
-    // 通知用の時刻表記。「2026-12-04 13時58分」のように、
-    // 日付はそのまま、時刻だけ HH時mm分 にする。
-    public static string NowText => Now.ToString("yyyy-MM-dd HH時mm分");
+    // 通知用の時刻表記。年月日や「時刻:」は付けず、時と分だけ。
+    // 例: 「13時58分」
+    public static string TimeText => Now.ToString("HH時mm分");
 
     public static TimeZoneInfo TimeZone
     {

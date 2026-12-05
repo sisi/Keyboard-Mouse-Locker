@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Net.NetworkInformation;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -15,6 +16,16 @@ public enum LockMode
     Keyboard,
     Mouse,
     Both,
+}
+
+// 盗難検知の種類。シャットダウン通知の文言と、
+// 動作確認モードの通知済みフラグの切り替えに使う。
+public enum TheftKind
+{
+    Wifi,
+    Power,
+    Usb,
+    Display,
 }
 
 /// <summary>
@@ -40,6 +51,10 @@ public sealed class MainForm : Form
     private LockMode _mode = LockMode.None;
     private LockMode _lastMode = LockMode.Both;
     private bool _cursorHidden;
+    // 透明カーソルに置き換えたシステムカーソルのハンドル。
+    // SetSystemCursor で置き換えたあと、元に戻すまで保持する。
+    private IntPtr _blankCursor = IntPtr.Zero;
+    private bool _systemCursorHidden;
     private bool _allowClose;
     private bool _immediatePending;
     private DateTime _summaryStartUtc = DateTime.UtcNow;
@@ -57,6 +72,15 @@ public sealed class MainForm : Form
     private bool _wifiTestNotified;
     private bool _powerTestNotified;
 
+    // 盗難検知(USB・外部モニター)用。
+    private int _screensAtLock;
+    private DateTime _lastDisplayEventUtc = DateTime.MinValue;
+    private readonly Dictionary<string, DateTime> _recentDeviceEvents = new();
+    private IntPtr _usbNotifyHandle = IntPtr.Zero;
+    private IntPtr _monitorNotifyHandle = IntPtr.Zero;
+    // ロック中に無効化したタッチパッドのインスタンスID。解除・終了時に戻す。
+    private List<string> _disabledTouchpadIds = new();
+
     public MainForm()
     {
         string baseDir = AppContext.BaseDirectory;
@@ -69,6 +93,18 @@ public sealed class MainForm : Form
         {
             _config.Save();
         }
+
+        // 前回アプリが落ちてタッチパッドが無効化されたままの場合に戻す
+        TouchpadManager.RecoverOnStartup();
+
+        // 前回アプリがロック中に落ちてポインタが隠れたままの
+        // 場合に、表示に戻す
+        EnsureCursorVisible();
+
+        // 前回アプリがロック中に落ちてシステムカーソルが透明な
+        // ままだった場合に、レジストリの設定から読み直して戻す。
+        // 何も変わっていなければ、ただ読み直すだけ。
+        NativeMethods.SystemParametersInfo(SPI_SETCURSORS, 0, IntPtr.Zero, SPIF_SENDCHANGE);
 
         ApplyConfigToHooks();
         (_iconLocked, _hIconLocked) = CreateLockIcon(locked: true);
@@ -116,6 +152,27 @@ public sealed class MainForm : Form
         Load += (_, _) =>
         {
             Hide();
+            // USB 機器とモニターの抜き差しを WM_DEVICECHANGE で受け取る。
+            // 設定が OFF でも登録だけしておき、検知するかどうかは
+            // 設定で切り替える(再起動なしで ON/OFF できるように)。
+            // モニターは GUID_DEVINTERFACE_MONITOR で受ける。画面数だけを
+            // 見ていると、ノートPCのふたを閉じて外部モニターだけを使っている
+            // 場合(HDMIを抜くと内蔵画面に切り替わり画面数は1のまま)など、
+            // 抜き差しが分からないため。
+            _usbNotifyHandle = RegisterDeviceNotification(Handle,
+                new Guid("A5DCBF10-6530-11D2-901F-00C04FB951ED"));
+            _monitorNotifyHandle = RegisterDeviceNotification(Handle,
+                new Guid("E6F07B5F-EE97-4A90-B076-33F57BF4EAA7"));
+            if (_usbNotifyHandle == IntPtr.Zero)
+            {
+                Logger.Log("USB 機器の検知登録に失敗しました。USB の抜き差し検知は使えません。");
+            }
+
+            if (_monitorNotifyHandle == IntPtr.Zero)
+            {
+                Logger.Log("モニターの検知登録に失敗しました。モニターの抜き差し検知は使えません。");
+            }
+
             if (!_hooks.Install())
             {
                 MessageBox.Show(
@@ -149,6 +206,148 @@ public sealed class MainForm : Form
         }
     }
 
+    // ShowCursor は内部カウンタ方式で、カーソルが表示されるのは
+    // カウンタが 0 以上のときだけ。カウンタはシステム全体で共有
+    // されていて、他のアプリやフレームワークが ShowCursor(true)
+    // を呼んでいると 1 以上になっていることがある。その状態で
+    // ShowCursor(false) を1回呼んでも 1→0 で表示されたままに
+    // なる。戻り値(新しいカウンタ値)が 0 未満になるまで繰り返す。
+    private static void HideCursorCompletely()
+    {
+        int count = 0;
+        for (int i = 0; i < 100; i++)
+        {
+            count = NativeMethods.ShowCursor(false);
+            if (count < 0)
+            {
+                break;
+            }
+        }
+
+        Logger.Log($"ポインタを非表示にしました (ShowCursor カウンタ: {count})");
+    }
+
+    // 逆に、戻り値が 0 以上になるまで ShowCursor(true) を繰り返す。
+    private static void ShowCursorCompletely()
+    {
+        int count = 0;
+        for (int i = 0; i < 100; i++)
+        {
+            count = NativeMethods.ShowCursor(true);
+            if (count >= 0)
+            {
+                break;
+            }
+        }
+
+        Logger.Log($"ポインタを表示に戻しました (ShowCursor カウンタ: {count})");
+    }
+
+    // システムカーソルの種類(SetSystemCursor 用)。
+    private const uint OCR_NORMAL = 32512;
+    private const uint OCR_IBEAM = 32513;
+    private const uint OCR_WAIT = 32514;
+    private const uint OCR_CROSS = 32515;
+    private const uint OCR_UP = 32516;
+    private const uint OCR_SIZENWSE = 32642;
+    private const uint OCR_SIZENESW = 32643;
+    private const uint OCR_SIZEWE = 32644;
+    private const uint OCR_SIZENS = 32645;
+    private const uint OCR_SIZEALL = 32646;
+    private const uint OCR_NO = 32648;
+    private const uint OCR_HAND = 32649;
+    private const uint OCR_APPSTARTING = 32650;
+    private const uint SPI_SETCURSORS = 0x0057;
+    private const uint SPIF_SENDCHANGE = 0x0002;
+
+    // 完全に透明な 32x32 カーソルを作る。AND マスクを全て 1(透明)、
+    // XOR マスクを全て 0 にする。1行は 32bit/8 = 4バイト、32行で128バイト。
+    private static IntPtr CreateBlankCursor()
+    {
+        byte[] andMask = new byte[32 * 4];
+        Array.Fill(andMask, (byte)0xFF);
+        byte[] xorMask = new byte[32 * 4];
+        return NativeMethods.CreateCursor(IntPtr.Zero, 0, 0, 32, 32, andMask, xorMask);
+    }
+
+    // ShowCursor だけでは他のアプリの上ではポインタが表示されたまま
+    // になるため、システムカーソル自体を透明なカーソルに置き換える。
+    // これでどのウィンドウの上でもポインタが見えなくなる。
+    private void HideSystemCursor()
+    {
+        if (_systemCursorHidden)
+        {
+            return;
+        }
+
+        _blankCursor = CreateBlankCursor();
+        if (_blankCursor == IntPtr.Zero)
+        {
+            Logger.Log("透明カーソルの作成に失敗しました。ポインタは表示されたままです。");
+            return;
+        }
+
+        uint[] ids =
+        {
+            OCR_NORMAL, OCR_IBEAM, OCR_WAIT, OCR_CROSS, OCR_UP,
+            OCR_SIZENWSE, OCR_SIZENESW, OCR_SIZEWE, OCR_SIZENS, OCR_SIZEALL,
+            OCR_NO, OCR_HAND, OCR_APPSTARTING,
+        };
+        int failed = 0;
+        foreach (uint id in ids)
+        {
+            if (!NativeMethods.SetSystemCursor(_blankCursor, id))
+            {
+                failed++;
+            }
+        }
+
+        _systemCursorHidden = true;
+        Logger.Log(failed == 0
+            ? "システムカーソルを透明にしました。"
+            : $"システムカーソルを透明にしました（失敗 {failed} 件）。");
+    }
+
+    // システムカーソルをレジストリの設定から読み直して元に戻す。
+    private void RestoreSystemCursor()
+    {
+        if (!_systemCursorHidden)
+        {
+            return;
+        }
+
+        NativeMethods.SystemParametersInfo(SPI_SETCURSORS, 0, IntPtr.Zero, SPIF_SENDCHANGE);
+        if (_blankCursor != IntPtr.Zero)
+        {
+            NativeMethods.DestroyCursor(_blankCursor);
+            _blankCursor = IntPtr.Zero;
+        }
+
+        _systemCursorHidden = false;
+        Logger.Log("システムカーソルを元に戻しました。");
+    }
+
+    // 起動時にポインタが表示されていることを保証する。前回アプリが
+    // ロック中に落ちてポインタが隠れたままだった場合に、表示に戻す。
+    // すでに表示されている場合はカウンタを動かさない。
+    private static void EnsureCursorVisible()
+    {
+        int count = NativeMethods.ShowCursor(true);
+        if (count > 0)
+        {
+            // もともと表示されていた(カウンタが 0 以上だった)ので戻す
+            NativeMethods.ShowCursor(false);
+            return;
+        }
+
+        while (count < 0)
+        {
+            count = NativeMethods.ShowCursor(true);
+        }
+
+        Logger.Log($"起動時にポインタが隠れていたため、表示に戻しました (ShowCursor カウンタ: {count})");
+    }
+
     public void Lock(LockMode mode)
     {
         if (mode == LockMode.None)
@@ -172,10 +371,20 @@ public sealed class MainForm : Form
         _shutdownInProgress = false;
         _wifiTestNotified = false;
         _powerTestNotified = false;
+        // 外部モニター検知の基準もロック時点の画面数にする
+        _screensAtLock = Screen.AllScreens.Length;
+        _lastDisplayEventUtc = DateTime.MinValue;
+        // タッチパッドの無効化(設定が ON のときだけ)。管理者権限が
+        // ない場合は TouchpadManager がログに残して何もしない。
+        if (_config.DisableTouchpadWhenLocked)
+        {
+            _disabledTouchpadIds = TouchpadManager.DisableTouchpads();
+        }
 
         if (_config.HideMousePointer && !_cursorHidden)
         {
-            NativeMethods.ShowCursor(false);
+            HideCursorCompletely();
+            HideSystemCursor();
             _cursorHidden = true;
         }
 
@@ -195,7 +404,7 @@ public sealed class MainForm : Form
         ShowToast("ロックしました");
         _ = SendNotificationAsync(
             $"🔒 キーボード・マウスをロックしました\n" +
-            $"時刻: {JstClock.NowText}\n" +
+            $"{JstClock.TimeText}\n" +
             $"ロック対象: {target}");
     }
 
@@ -214,12 +423,14 @@ public sealed class MainForm : Form
         _shutdownInProgress = false;
         _wifiTestNotified = false;
         _powerTestNotified = false;
+        RestoreTouchpads();
         // ロック中にアイコンを隠していた場合は、解除時に必ず戻す
         _tray.Visible = true;
 
         if (_cursorHidden)
         {
-            NativeMethods.ShowCursor(true);
+            ShowCursorCompletely();
+            RestoreSystemCursor();
             _cursorHidden = false;
         }
 
@@ -233,7 +444,7 @@ public sealed class MainForm : Form
         ShowToast("ロックを解除しました");
         _ = SendNotificationAsync(
             $"🔓 ロックを解除しました\n" +
-            $"時刻: {JstClock.NowText}{summary}");
+            $"{JstClock.TimeText}{summary}");
     }
 
     public void ToggleLock()
@@ -318,7 +529,7 @@ public sealed class MainForm : Form
             Logger.Log($"検知（即通知）: {FormatCounts(snap)}");
             _ = SendNotificationAsync(
                 $"⚠️ ロック中に操作を検知しました\n" +
-                $"時刻: {JstClock.NowText}\n" +
+                $"{JstClock.TimeText}\n" +
                 $"{FormatCounts(snap)}\n" +
                 $"このあと{_config.AggregateMinutes}分ごとに集計して通知します。");
         }
@@ -334,7 +545,7 @@ public sealed class MainForm : Form
             Logger.Log($"検知（{_config.AggregateMinutes}分集計）: {FormatCounts(snap)}");
             _ = SendNotificationAsync(
                 $"📊 ロック中の操作まとめ（{_config.AggregateMinutes}分間）\n" +
-                $"時刻: {JstClock.NowText}\n" +
+                $"{JstClock.TimeText}\n" +
                 $"{FormatCounts(snap)}");
         }
     }
@@ -433,7 +644,7 @@ public sealed class MainForm : Form
                 if ((DateTime.UtcNow - _wifiDisconnectSince.Value).TotalSeconds >= _config.ShutdownDelaySeconds
                     && !_wifiTestNotified)
                 {
-                    _ = TriggerShutdownAsync("Wi-Fi", isWifi: true);
+                    _ = TriggerShutdownAsync("Wi-Fi が切断されました", TheftKind.Wifi);
                     return;
                 }
             }
@@ -453,7 +664,7 @@ public sealed class MainForm : Form
                 if ((DateTime.UtcNow - _powerDisconnectSince.Value).TotalSeconds >= _config.ShutdownDelaySeconds
                     && !_powerTestNotified)
                 {
-                    _ = TriggerShutdownAsync("充電器(AC電源)", isWifi: false);
+                    _ = TriggerShutdownAsync("充電器(AC電源) が切断されました", TheftKind.Power);
                 }
             }
             else
@@ -464,7 +675,24 @@ public sealed class MainForm : Form
         }
     }
 
-    private async Task TriggerShutdownAsync(string reason, bool isWifi)
+    // 盗難検知(USB・外部モニター)の共通処理。shutdownEnabled が
+    // false なら検知して通知するだけ。true なら通知してシャットダウンする。
+    // 動作確認モードのときは、どちらもシャットダウンしない。
+    private async Task HandleTheftEventAsync(string title, TheftKind kind, bool shutdownEnabled)
+    {
+        if (!shutdownEnabled)
+        {
+            Logger.Log($"ロック中に {title}。(検知のみ)");
+            await SendNotificationAsync(
+                $"⚠️ ロック中に {title}\n" +
+                $"{JstClock.TimeText}").ConfigureAwait(false);
+            return;
+        }
+
+        await TriggerShutdownAsync(title, kind).ConfigureAwait(false);
+    }
+
+    private async Task TriggerShutdownAsync(string title, TheftKind kind)
     {
         if (_shutdownInProgress)
         {
@@ -472,33 +700,35 @@ public sealed class MainForm : Form
         }
 
         // 動作確認モード: 実際にはシャットダウンせず、通知だけ送る。
-        // 通知がOFFならログに残るだけ。切れたままでは1回だけ送る。
+        // 通知がOFFならログに残るだけ。Wi-Fi / 充電器は切れたままでは
+        // 1回だけ送る。USB / 外部モニターは出来事ごとの検知なので、
+        // 重複防止はそちらの側で行う。
         if (_config.ShutdownTestMode)
         {
-            if (isWifi)
+            if (kind == TheftKind.Wifi)
             {
                 _wifiTestNotified = true;
             }
-            else
+            else if (kind == TheftKind.Power)
             {
                 _powerTestNotified = true;
             }
 
-            Logger.Log($"ロック中に {reason} の切断を検知しました。(動作確認モードのためシャットダウンしません)");
+            Logger.Log($"ロック中に {title}。(動作確認モードのためシャットダウンしません)");
             await SendNotificationAsync(
-                $"⚠️ ロック中に {reason} が切断されました\n" +
-                $"時刻: {JstClock.NowText}\n" +
+                $"⚠️ ロック中に {title}\n" +
+                $"{JstClock.TimeText}\n" +
                 $"動作確認モードのためシャットダウンしません。").ConfigureAwait(false);
             return;
         }
 
         _shutdownInProgress = true;
-        Logger.Log($"ロック中に {reason} の切断を検知しました。シャットダウンします。");
+        Logger.Log($"ロック中に {title}。シャットダウンします。");
         // シャットダウン前に通知を送る。Wi-Fi 切断の場合は
         // ネットワーク自体が切れているため通知は届かないことがある。
         await SendNotificationAsync(
-            $"⚠️ ロック中に {reason} が切断されました\n" +
-            $"時刻: {JstClock.NowText}\n" +
+            $"⚠️ ロック中に {title}\n" +
+            $"{JstClock.TimeText}\n" +
             $"シャットダウンします。").ConfigureAwait(false);
 
         try
@@ -517,6 +747,198 @@ public sealed class MainForm : Form
         {
             Logger.Log($"シャットダウンの開始に失敗しました: {ex.Message}");
             _shutdownInProgress = false;
+        }
+    }
+
+    // USB 機器の抜き差し(WM_DEVICECHANGE)と画面の変化(WM_DISPLAYCHANGE)
+    // を受け取る。ウィンドウは非表示でもハンドルがあるので届く。
+    protected override void WndProc(ref Message m)
+    {
+        const int WM_DEVICECHANGE = 0x0219;
+        const int WM_DISPLAYCHANGE = 0x007E;
+        if (m.Msg == WM_DEVICECHANGE)
+        {
+            HandleDeviceChange(m.WParam, m.LParam);
+        }
+        else if (m.Msg == WM_DISPLAYCHANGE)
+        {
+            HandleDisplayChange();
+        }
+
+        base.WndProc(ref m);
+    }
+
+    private static IntPtr RegisterDeviceNotification(IntPtr hwnd, Guid classGuid)
+    {
+        try
+        {
+            var filter = new DevBroadcastDeviceInterface
+            {
+                DeviceType = 5, // DBT_DEVTYP_DEVICEINTERFACE
+                ClassGuid = classGuid,
+            };
+            filter.Size = Marshal.SizeOf(filter);
+            IntPtr ptr = Marshal.AllocHGlobal(filter.Size);
+            try
+            {
+                Marshal.StructureToPtr(filter, ptr, false);
+                // DEVICE_NOTIFY_WINDOW_HANDLE = 0
+                return NativeMethods.RegisterDeviceNotification(hwnd, ptr, 0);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(ptr);
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Log("機器の検知登録に失敗しました: " + ex.Message);
+            return IntPtr.Zero;
+        }
+    }
+
+    private void RestoreTouchpads()
+    {
+        if (_disabledTouchpadIds.Count == 0)
+        {
+            return;
+        }
+
+        TouchpadManager.EnableTouchpads(_disabledTouchpadIds);
+        _disabledTouchpadIds = new List<string>();
+    }
+
+    private void HandleDeviceChange(IntPtr wParam, IntPtr lParam)
+    {
+        if (_mode == LockMode.None)
+        {
+            return;
+        }
+
+        int eventType = wParam.ToInt32();
+        bool arrived = eventType == 0x8000; // DBT_DEVICEARRIVAL
+        bool removed = eventType == 0x8004; // DBT_DEVICEREMOVECOMPLETE
+        if (!arrived && !removed)
+        {
+            return;
+        }
+
+        if (lParam == IntPtr.Zero)
+        {
+            return;
+        }
+
+        // DEV_BROADCAST_HDR: size(4) + devicetype(4)。5以外(ボリューム等)は無視する。
+        // ボリュームも見ると、USBメモリ1本で2通の通知になってしまうため。
+        if (Marshal.ReadInt32(lParam, 4) != 5)
+        {
+            return;
+        }
+
+        // デバイスパスは構造体の28バイト目から。\\?\USB#VID_...#...#{GUID} の形。
+        // モニターは \\?\DISPLAY#...#{E6F07B5F-EE97-4A90-B076-33F57BF4EAA7}。
+        string path = Marshal.PtrToStringUni(lParam + 28) ?? string.Empty;
+        bool isMonitor = path.Contains("E6F07B5F-EE97-4A90-B076-33F57BF4EAA7", StringComparison.OrdinalIgnoreCase);
+        if (isMonitor)
+        {
+            if (!_config.DetectDisplayChange)
+            {
+                return;
+            }
+        }
+        else if (!_config.DetectUsbDevices)
+        {
+            return;
+        }
+
+        // 複合デバイスは MI_00 / MI_01 のように複数のインタフェースで
+        // 通知が来るので、MI_xx と #{GUID} を除いて1台にまとめる。
+        int brace = path.IndexOf("#{", StringComparison.Ordinal);
+        string basePath = brace >= 0 ? path[..brace] : path;
+        while (true)
+        {
+            int mi = basePath.IndexOf("&MI_", StringComparison.OrdinalIgnoreCase);
+            if (mi < 0)
+            {
+                break;
+            }
+
+            int hash = basePath.IndexOf('#', mi);
+            basePath = hash >= 0 ? basePath[..mi] + basePath[hash..] : basePath[..mi];
+        }
+
+        string key = basePath + (arrived ? "+in" : "-out");
+        DateTime now = DateTime.UtcNow;
+        if (_recentDeviceEvents.TryGetValue(key, out DateTime last) && (now - last).TotalSeconds < 2)
+        {
+            return;
+        }
+
+        _recentDeviceEvents[key] = now;
+        // 古い記録を掃除して辞書が膨らまないようにする
+        foreach (string oldKey in new List<string>(_recentDeviceEvents.Keys))
+        {
+            if ((now - _recentDeviceEvents[oldKey]).TotalSeconds > 10)
+            {
+                _recentDeviceEvents.Remove(oldKey);
+            }
+        }
+
+        if (isMonitor)
+        {
+            string title = $"外部モニターが{(arrived ? "接続" : "取り外し")}されました";
+            _ = HandleTheftEventAsync(title, TheftKind.Display, _config.ShutdownOnDisplayChange);
+            return;
+        }
+
+        string desc = ClassifyUsbDevice(path);
+        string usbTitle = $"{desc}が{(arrived ? "接続" : "取り外し")}されました";
+        _ = HandleTheftEventAsync(usbTitle, TheftKind.Usb, _config.ShutdownOnUsbDeviceChange);
+    }
+
+    private static string ClassifyUsbDevice(string path)
+    {
+        if (path.Contains("USBSTOR", StringComparison.OrdinalIgnoreCase))
+        {
+            return "USBストレージ";
+        }
+
+        if (path.Contains("HID", StringComparison.OrdinalIgnoreCase))
+        {
+            return "USBキーボード/マウス(HID)";
+        }
+
+        if (path.Contains("USB", StringComparison.OrdinalIgnoreCase))
+        {
+            return "USBデバイス";
+        }
+
+        return "デバイス";
+    }
+
+    private void HandleDisplayChange()
+    {
+        if (_mode == LockMode.None || !_config.DetectDisplayChange)
+        {
+            return;
+        }
+
+        DateTime now = DateTime.UtcNow;
+        // 解像度の変更でも WM_DISPLAYCHANGE は来るので、2秒以内の
+        // 連続した通知は1回にまとめる。
+        if ((now - _lastDisplayEventUtc).TotalSeconds < 2)
+        {
+            return;
+        }
+
+        _lastDisplayEventUtc = now;
+        int current = Screen.AllScreens.Length;
+        int before = _screensAtLock;
+        // 増えた場合も基準を更新しておき、あとで外れたときに検知できるようにする
+        _screensAtLock = current;
+        if (current < before)
+        {
+            _ = HandleTheftEventAsync("外部モニターが取り外されました", TheftKind.Display, _config.ShutdownOnDisplayChange);
         }
     }
 
@@ -585,12 +1007,14 @@ public sealed class MainForm : Form
         {
             if (_config.HideMousePointer && !_cursorHidden)
             {
-                NativeMethods.ShowCursor(false);
+                HideCursorCompletely();
+                HideSystemCursor();
                 _cursorHidden = true;
             }
             else if (!_config.HideMousePointer && _cursorHidden)
             {
-                NativeMethods.ShowCursor(true);
+                ShowCursorCompletely();
+                RestoreSystemCursor();
                 _cursorHidden = false;
             }
         }
@@ -642,9 +1066,24 @@ public sealed class MainForm : Form
             _iconUnlocked.Dispose();
         }
 
+        if (_usbNotifyHandle != IntPtr.Zero)
+        {
+            NativeMethods.UnregisterDeviceNotification(_usbNotifyHandle);
+            _usbNotifyHandle = IntPtr.Zero;
+        }
+
+        if (_monitorNotifyHandle != IntPtr.Zero)
+        {
+            NativeMethods.UnregisterDeviceNotification(_monitorNotifyHandle);
+            _monitorNotifyHandle = IntPtr.Zero;
+        }
+
+        RestoreTouchpads();
+
         if (_cursorHidden)
         {
-            NativeMethods.ShowCursor(true);
+            ShowCursorCompletely();
+            RestoreSystemCursor();
             _cursorHidden = false;
         }
 

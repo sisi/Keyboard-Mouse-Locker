@@ -37,6 +37,11 @@ public sealed class SettingsForm : Form
     private readonly ToggleSwitch _tglShutdownWifi = new();
     private readonly ToggleSwitch _tglShutdownPower = new();
     private readonly ToggleSwitch _tglShutdownTestMode = new();
+    private readonly ToggleSwitch _tglDetectUsb = new();
+    private readonly ToggleSwitch _tglShutdownUsb = new();
+    private readonly ToggleSwitch _tglDetectDisplay = new();
+    private readonly ToggleSwitch _tglShutdownDisplay = new();
+    private readonly ToggleSwitch _tglDisableTouchpad = new();
     private readonly TextBox _txtHotkey = new() { Width = 200, BorderStyle = BorderStyle.FixedSingle, BackColor = Color.FromArgb(0xF5, 0xF5, 0xF7) };
     private readonly NumericUpDown _numAggregate = new() { Minimum = 1, Maximum = 60, Width = 70 };
     private readonly NumericUpDown _numVolume = new() { Minimum = 0, Maximum = 100, Width = 70 };
@@ -77,6 +82,11 @@ public sealed class SettingsForm : Form
         _tglShutdownWifi.Checked = _config.ShutdownOnWifiDisconnect;
         _tglShutdownPower.Checked = _config.ShutdownOnPowerDisconnect;
         _tglShutdownTestMode.Checked = _config.ShutdownTestMode;
+        _tglDetectUsb.Checked = _config.DetectUsbDevices;
+        _tglShutdownUsb.Checked = _config.ShutdownOnUsbDeviceChange;
+        _tglDetectDisplay.Checked = _config.DetectDisplayChange;
+        _tglShutdownDisplay.Checked = _config.ShutdownOnDisplayChange;
+        _tglDisableTouchpad.Checked = _config.DisableTouchpadWhenLocked;
         _txtHotkey.Text = _config.Hotkey;
         _numAggregate.Value = _config.AggregateMinutes;
         _numVolume.Value = _config.SoundVolumePercent;
@@ -146,6 +156,7 @@ public sealed class SettingsForm : Form
         cy = AddToggleRow(cardLock, "マウスの動きを許可（検知は続ける）", _tglAllowMouseMovement, cy);
         cy = AddToggleRow(cardLock, "マウスポインタを非表示", _tglHidePointer, cy);
         cy = AddToggleRow(cardLock, "ロック中はトレイアイコンを非表示", _tglHideTrayIcon, cy);
+        cy = AddToggleRow(cardLock, "ロック中にタッチパッドを無効化する（管理者権限が必要）", _tglDisableTouchpad, cy);
         cardLock.Height = cy + 12;
         y += cardLock.Height + 12;
 
@@ -185,6 +196,16 @@ public sealed class SettingsForm : Form
         cy = AddNumericRow(cardShutdown, "切断からの猶予（秒・既定10）", _numShutdownDelay, cy);
         cardShutdown.Height = cy + 12;
         y += cardShutdown.Height + 12;
+
+        // ---- 盗難検知（ロック中） ----
+        var cardTheft = CreateCard("盗難検知（ロック中・既定OFF）", y, 200);
+        cy = 40;
+        cy = AddToggleRow(cardTheft, "USB機器の抜き差しを検知する", _tglDetectUsb, cy);
+        cy = AddToggleRow(cardTheft, "USB機器の抜き差しでシャットダウンする", _tglShutdownUsb, cy);
+        cy = AddToggleRow(cardTheft, "外部モニターの抜き差しを検知する", _tglDetectDisplay, cy);
+        cy = AddToggleRow(cardTheft, "外部モニターの抜き差しでシャットダウンする", _tglShutdownDisplay, cy);
+        cardTheft.Height = cy + 12;
+        y += cardTheft.Height + 12;
 
         // ---- 保存 / キャンセル ----
         _btnSave.Size = new Size(120, 38);
@@ -490,6 +511,11 @@ public sealed class SettingsForm : Form
         _config.ShutdownOnWifiDisconnect = _tglShutdownWifi.Checked;
         _config.ShutdownOnPowerDisconnect = _tglShutdownPower.Checked;
         _config.ShutdownTestMode = _tglShutdownTestMode.Checked;
+        _config.DetectUsbDevices = _tglDetectUsb.Checked;
+        _config.ShutdownOnUsbDeviceChange = _tglShutdownUsb.Checked;
+        _config.DetectDisplayChange = _tglDetectDisplay.Checked;
+        _config.ShutdownOnDisplayChange = _tglShutdownDisplay.Checked;
+        _config.DisableTouchpadWhenLocked = _tglDisableTouchpad.Checked;
         _config.Hotkey = _txtHotkey.Text.Trim();
         _config.AggregateMinutes = (int)_numAggregate.Value;
         _config.SoundVolumePercent = (int)_numVolume.Value;
@@ -505,7 +531,7 @@ public sealed class SettingsForm : Form
             var notifier = new SlackNotifier(_txtWebhook.Text.Trim());
             var (ok, detail) = await notifier.SendAsync(
                 $"🧪 Keyboard Mouse Locker テスト通知です\n" +
-                $"時刻: {JstClock.NowText}");
+                $"{JstClock.TimeText}");
             _lblStatus.Text = ok
                 ? $"Slackテスト送信に成功しました（{detail}）"
                 : $"Slackテスト送信に失敗しました（{detail}）";
@@ -528,7 +554,7 @@ public sealed class SettingsForm : Form
             var notifier = new DiscordNotifier(_txtDiscord.Text.Trim());
             var (ok, detail) = await notifier.SendAsync(
                 $"🧪 Keyboard Mouse Locker テスト通知です\n" +
-                $"時刻: {JstClock.NowText}");
+                $"{JstClock.TimeText}");
             _lblStatus.Text = ok
                 ? $"Discordテスト送信に成功しました（{detail}）"
                 : $"Discordテスト送信に失敗しました（{detail}）";

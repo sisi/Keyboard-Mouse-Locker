@@ -78,6 +78,46 @@ internal static class NativeMethods
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool DestroyIcon(IntPtr hIcon);
+
+    // USB 機器の抜き差し検知用。WM_DEVICECHANGE を受け取るには
+    // RegisterDeviceNotification で USB デバイスインタフェースを登録する。
+    // v1.0.1 の教訓と同じく DllImport(CharSet.Unicode) を使う。
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    internal static extern IntPtr RegisterDeviceNotification(IntPtr hRecipient, IntPtr notificationFilter, uint flags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool UnregisterDeviceNotification(IntPtr handle);
+
+    // ポインタ非表示用。ShowCursor は自プロセスのウィンドウ上でしか
+    // 効かない(カウンタが -1 でも他のアプリの上では表示される)ため、
+    // システムカーソル自体を透明なカーソルに置き換える。
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    internal static extern IntPtr CreateCursor(IntPtr hInst, int xHotSpot, int yHotSpot, int nWidth, int nHeight, byte[] pvANDPlane, byte[] pvXORPlane);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool SetSystemCursor(IntPtr hcur, uint id);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool SystemParametersInfo(uint uiAction, uint uiParam, IntPtr pvParam, uint fWinIni);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool DestroyCursor(IntPtr hcur);
+}
+
+// USB デバイスインタフェースの通知フィルタ。Name は可変長なので
+// 先頭1文字だけ宣言し、受け取った側はポインタ計算で文字列を読む。
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+internal struct DevBroadcastDeviceInterface
+{
+    public int Size;
+    public int DeviceType; // DBT_DEVTYP_DEVICEINTERFACE = 5
+    public int Reserved;
+    public Guid ClassGuid;
+    public char Name;
 }
 
 /// <summary>

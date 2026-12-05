@@ -14,33 +14,47 @@ public sealed class AppConfig
     public string DiscordWebhookUrl { get; set; } = string.Empty;
     // Discord 通知の ON/OFF。OFF のときは URL が入っていても送らない。
     public bool EnableDiscordNotifications { get; set; } = false;
-    // ロック中に Wi-Fi が切れたらシャットダウンする（既定OFF）。
-    public bool ShutdownOnWifiDisconnect { get; set; } = false;
-    // ロック中に充電器(AC電源)が外れたらシャットダウンする（既定OFF、ノートPC向け）。
-    public bool ShutdownOnPowerDisconnect { get; set; } = false;
+    // ロック中に Wi-Fi が切れたらシャットダウンする（既定ON）。
+    public bool ShutdownOnWifiDisconnect { get; set; } = true;
+    // ロック中に充電器(AC電源)が外れたらシャットダウンする（既定ON、ノートPC向け）。
+    public bool ShutdownOnPowerDisconnect { get; set; } = true;
     // 切断を検知してからシャットダウンまでの猶予(秒)。この間ずっと
     // 切れたままだった場合だけシャットダウンする。一時的な途切れ対策。
-    public int ShutdownDelaySeconds { get; set; } = 10;
+    public int ShutdownDelaySeconds { get; set; } = 0;
     // true のとき切断シャットダウンの動作確認モード。実際には
     // シャットダウンせず、通知がONなら通知だけ送る。OFFのときは
     // ログに残るだけ。つなぎ直すとまた1回だけ通知する。
     public bool ShutdownTestMode { get; set; } = false;
+    // ロック中に USB 機器の抜き差しを検知する（既定ON）。
+    public bool DetectUsbDevices { get; set; } = true;
+    // USB 機器の抜き差しを検知したらシャットダウンする（既定OFF）。
+    // OFF のときは検知して通知するだけ。
+    public bool ShutdownOnUsbDeviceChange { get; set; } = false;
+    // ロック中に外部モニターの取り外しを検知する（既定ON）。
+    public bool DetectDisplayChange { get; set; } = true;
+    // 外部モニターの取り外しを検知したらシャットダウンする（既定OFF）。
+    // OFF のときは検知して通知するだけ。
+    public bool ShutdownOnDisplayChange { get; set; } = false;
+    // ロック中にタッチパッドのデバイス自体を無効化する（既定OFF）。
+    // 精密タッチパッドのスクロールは Direct Manipulation で処理され
+    // フックに届かないことがあるため、その対策。管理者権限が必要。
+    public bool DisableTouchpadWhenLocked { get; set; } = false;
     public bool LockKeyboard { get; set; } = true;
     public bool LockMouseButtons { get; set; } = true;
     public bool AllowMouseMovement { get; set; } = false;
-    public bool HideMousePointer { get; set; } = false;
+    public bool HideMousePointer { get; set; } = true;
     public string Hotkey { get; set; } = "Ctrl+Alt+X";
     public bool PlaySound { get; set; } = true;
     // 音の大きさ(%)。Console.Beep には音量指定がないため、
-    // SoundEffects がサイン波 WAV をこの振幅で鳴らす。既定 40。
-    public int SoundVolumePercent { get; set; } = 40;
-    public int AggregateMinutes { get; set; } = 5;
+    // SoundEffects がサイン波 WAV をこの振幅で鳴らす。既定 20。
+    public int SoundVolumePercent { get; set; } = 20;
+    public int AggregateMinutes { get; set; } = 1;
     // true のときロック中はトレイアイコンを非表示にする（解除はホットキーのみ）。
-    public bool HideTrayIconWhenLocked { get; set; } = false;
+    public bool HideTrayIconWhenLocked { get; set; } = true;
     // false のとき log.txt を作らない・書かない。
     public bool EnableLogging { get; set; } = true;
     // false のときロック/解除の Windows トースト(バルーン)通知を出さない。
-    public bool ShowToastNotifications { get; set; } = true;
+    public bool ShowToastNotifications { get; set; } = false;
 
     [JsonIgnore]
     public string ConfigPath { get; set; } = string.Empty;
