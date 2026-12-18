@@ -5,6 +5,7 @@ using System.Drawing;
 using System.IO;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -51,6 +52,8 @@ public sealed class MainForm : Form
     private LockMode _mode = LockMode.None;
     private LockMode _lastMode = LockMode.Both;
     private bool _cursorHidden;
+    // 設定画面を開いている間は自動ロックしないための目印
+    private bool _settingsOpen;
     // 透明カーソルに置き換えたシステムカーソルのハンドル。
     // SetSystemCursor で置き換えたあと、元に戻すまで保持する。
     private IntPtr _blankCursor = IntPtr.Zero;
@@ -78,6 +81,7 @@ public sealed class MainForm : Form
     private readonly Dictionary<string, DateTime> _recentDeviceEvents = new();
     private IntPtr _usbNotifyHandle = IntPtr.Zero;
     private IntPtr _monitorNotifyHandle = IntPtr.Zero;
+    private bool _sessionNotifyRegistered;
     // ロック中に無効化したタッチパッドのインスタンスID。解除・終了時に戻す。
     private List<string> _disabledTouchpadIds = new();
 
@@ -111,6 +115,7 @@ public sealed class MainForm : Form
         (_iconUnlocked, _hIconUnlocked) = CreateLockIcon(locked: false);
 
         Text = "Keyboard Mouse Locker";
+        Icon = AppIcon.Load();
         ShowInTaskbar = false;
         WindowState = FormWindowState.Minimized;
 
@@ -171,6 +176,17 @@ public sealed class MainForm : Form
             if (_monitorNotifyHandle == IntPtr.Zero)
             {
                 Logger.Log("モニターの検知登録に失敗しました。モニターの抜き差し検知は使えません。");
+            }
+
+            // ワークステーションのロック/解除などのセッション変化を受け取る。
+            // 変化の前後では修飾キーの keyup を取りこぼしやすく、追っている
+            // 状態が「押されたまま」に固まると Ctrl+X だけでホットキーが
+            // 成立してしまうため、変化があったら状態をリセットする。
+            _sessionNotifyRegistered =
+                NativeMethods.WTSRegisterSessionNotification(Handle, 0);
+            if (!_sessionNotifyRegistered)
+            {
+                Logger.Log("セッション変化の通知登録に失敗しました。");
             }
 
             if (!_hooks.Install())
@@ -348,7 +364,7 @@ public sealed class MainForm : Form
         Logger.Log($"起動時にポインタが隠れていたため、表示に戻しました (ShowCursor カウンタ: {count})");
     }
 
-    public void Lock(LockMode mode)
+    public void Lock(LockMode mode, bool autoLock = false)
     {
         if (mode == LockMode.None)
         {
@@ -394,18 +410,24 @@ public sealed class MainForm : Form
             // ロック中はトレイからアイコンを消す。解除はホットキーのみになる。
             _tray.Visible = false;
         }
-        PlaySound(locked: true);
+        PlaySound(locked: true,
+            volumePercent: autoLock ? _config.AutoLockSoundVolumePercent : null);
 
         string target = DescribeTarget();
-        Logger.Log($"ロックしました。対象: {target}");
+        Logger.Log(autoLock
+            ? $"無操作が{_config.AutoLockIdleMinutes}分続いたため、自動でロックしました。対象: {target}"
+            : $"ロックしました。対象: {target}");
         // 通知に解除のホットキーを載せない(Slack を見る人にも
         // 解除キーが漏れないようにする)。ホットキーは設定画面と
         // config.json で確認できる。
-        ShowToast("ロックしました");
+        ShowToast(autoLock ? "自動でロックしました" : "ロックしました");
         _ = SendNotificationAsync(
-            $"🔒 キーボード・マウスをロックしました\n" +
+            (autoLock
+                ? $"🔒 無操作が{_config.AutoLockIdleMinutes}分続いたため、自動でロックしました\n"
+                : "🔒 キーボード・マウスをロックしました\n") +
             $"{JstClock.TimeText}\n" +
             $"ロック対象: {target}");
+        RunLockUnlockCommand(_config.LockCommand, "ロック時");
     }
 
     public void Unlock()
@@ -445,6 +467,7 @@ public sealed class MainForm : Form
         _ = SendNotificationAsync(
             $"🔓 ロックを解除しました\n" +
             $"{JstClock.TimeText}{summary}");
+        RunLockUnlockCommand(_config.UnlockCommand, "解除時");
     }
 
     public void ToggleLock()
@@ -456,6 +479,69 @@ public sealed class MainForm : Form
         else
         {
             Unlock();
+        }
+    }
+
+    // ロック／解除時に、設定されたコマンドを実行する。手動ロック・
+    // ホットキー・自動ロックのどれでも Lock() を通るので、すべての
+    // ロックで実行される。結果は待たず、別スレッドで待ってログに残す。
+    private void RunLockUnlockCommand(string command, string timing)
+    {
+        if (!_config.EnableLockCommand)
+        {
+            return;
+        }
+
+        string trimmed = (command ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            string result = await RunCommandAsync(trimmed, timeoutSeconds: 30);
+            Logger.Log($"{timing}コマンド: {result}（{trimmed}）");
+        });
+    }
+
+    // コマンドを cmd.exe /c で実行する。環境変数(%LOCALAPPDATA%など)や
+    // 引用符付きのパス、引数をそのまま書けるようにするため、シェル経由に
+    // している。ウィンドウは出さない。終了を最大 timeoutSeconds 秒待ち、
+    // 結果を文字列で返す。時間切れでもプロセスは殺さない(GUIアプリの
+    // ように終わらないコマンドを想定)。
+    internal static async Task<string> RunCommandAsync(string command, int timeoutSeconds)
+    {
+        try
+        {
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = "/c " + command,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+            };
+            using var process = Process.Start(startInfo);
+            if (process == null)
+            {
+                return "起動できませんでした";
+            }
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token);
+                return $"実行しました（終了コード {process.ExitCode}）";
+            }
+            catch (OperationCanceledException)
+            {
+                return $"実行しました（{timeoutSeconds}秒たっても終了していないため、結果は不明です）";
+            }
+        }
+        catch (Exception ex)
+        {
+            return $"実行に失敗しました: {ex.Message}";
         }
     }
 
@@ -505,10 +591,42 @@ public sealed class MainForm : Form
     private static string FormatCounts((long Keyboard, long Click, long Wheel, long Move) s)
         => $"キーボード {s.Keyboard}回 / クリック {s.Click}回 / ホイール {s.Wheel}回 / マウス移動 {s.Move}回";
 
+    // 無操作が設定した分数続いたら自動でロックする。
+    // 既存の1秒タイマーから呼ばれ、Windows に「最後の入力はいつか」を
+    // 1回聞くだけなので、動作が重くなることはない。自動ロックが OFF の
+    // ときや設定画面を開いている間は、問い合わせ自体をしない。
+    private void CheckAutoLock()
+    {
+        if (!_config.EnableAutoLock || _settingsOpen)
+        {
+            return;
+        }
+
+        var info = new LastInputInfo
+        {
+            CbSize = (uint)Marshal.SizeOf<LastInputInfo>(),
+        };
+        if (!NativeMethods.GetLastInputInfo(ref info))
+        {
+            return;
+        }
+
+        // ティックカウントは約49.7日で一周するが、uint の引き算なら
+        // 一周をまたいでも無操作時間が正しく出る。
+        uint idleMs = (uint)Environment.TickCount - info.DwTime;
+        if (idleMs >= (uint)_config.AutoLockIdleMinutes * 60_000u)
+        {
+            // 自動ロックは両方ロックにする（ロック対象の設定はそのまま効く）
+            Lock(LockMode.Both, autoLock: true);
+        }
+    }
+
     private void Timer_Tick(object? sender, EventArgs e)
     {
         if (_mode == LockMode.None)
         {
+            // ロックしていない間は、無操作が続いたら自動でロックするかだけ見る
+            CheckAutoLock();
             return;
         }
 
@@ -756,6 +874,8 @@ public sealed class MainForm : Form
     {
         const int WM_DEVICECHANGE = 0x0219;
         const int WM_DISPLAYCHANGE = 0x007E;
+        const int WM_POWERBROADCAST = 0x0218;
+        const int WM_WTSSESSION_CHANGE = 0x02B1;
         if (m.Msg == WM_DEVICECHANGE)
         {
             HandleDeviceChange(m.WParam, m.LParam);
@@ -763,6 +883,13 @@ public sealed class MainForm : Form
         else if (m.Msg == WM_DISPLAYCHANGE)
         {
             HandleDisplayChange();
+        }
+        else if (m.Msg == WM_WTSSESSION_CHANGE || m.Msg == WM_POWERBROADCAST)
+        {
+            // セッション変化(ワークステーションのロック/解除など)と
+            // スリープ復帰の前後では、修飾キーの keyup を取りこぼして
+            // 追っている状態が固まることがあるため、リセットしておく。
+            _hooks.ResetModifierState();
         }
 
         base.WndProc(ref m);
@@ -959,14 +1086,17 @@ public sealed class MainForm : Form
         }
     }
 
-    private void PlaySound(bool locked)
+    // volumePercent を渡すと、その音量(%)で鳴らす。自動ロック時は
+    // 手動ロックとは別の音量(AutoLockSoundVolumePercent)を使う。
+    // 「音を鳴らす」(PlaySound)が OFF のときは、どちらも鳴らない。
+    private void PlaySound(bool locked, int? volumePercent = null)
     {
         if (!_config.PlaySound)
         {
             return;
         }
 
-        double volume = _config.SoundVolumePercent / 100.0;
+        double volume = (volumePercent ?? _config.SoundVolumePercent) / 100.0;
         _ = Task.Run(() =>
         {
             try
@@ -989,8 +1119,11 @@ public sealed class MainForm : Form
 
     private void OpenSettings()
     {
+        _settingsOpen = true;
         using var form = new SettingsForm(_config);
-        if (form.ShowDialog() != DialogResult.OK)
+        DialogResult result = form.ShowDialog();
+        _settingsOpen = false;
+        if (result != DialogResult.OK)
         {
             return;
         }
@@ -1076,6 +1209,12 @@ public sealed class MainForm : Form
         {
             NativeMethods.UnregisterDeviceNotification(_monitorNotifyHandle);
             _monitorNotifyHandle = IntPtr.Zero;
+        }
+
+        if (_sessionNotifyRegistered)
+        {
+            NativeMethods.WTSUnRegisterSessionNotification(Handle);
+            _sessionNotifyRegistered = false;
         }
 
         RestoreTouchpads();

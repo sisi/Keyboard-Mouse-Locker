@@ -55,6 +55,21 @@ public sealed class AppConfig
     public bool EnableLogging { get; set; } = true;
     // false のときロック/解除の Windows トースト(バルーン)通知を出さない。
     public bool ShowToastNotifications { get; set; } = false;
+    // 無操作が続いたら自動でロックする（既定ON）。
+    public bool EnableAutoLock { get; set; } = true;
+    // 自動ロックするまでの無操作時間（分）。既定60。
+    public int AutoLockIdleMinutes { get; set; } = 60;
+    // 自動ロックしたときの音の大きさ(%)。0 で無音。既定20。
+    // 手動ロック／解除の音量(SoundVolumePercent)とは別に設定できる。
+    public int AutoLockSoundVolumePercent { get; set; } = 20;
+    // ロック／解除時にコマンドを実行する（既定ON。コマンドが空欄なら何もしない）。
+    public bool EnableLockCommand { get; set; } = true;
+    // ロック時に実行するコマンド。cmd.exe /c で実行するので、環境変数
+    // (%LOCALAPPDATA%など)や引用符付きパス、引数をそのまま書ける。
+    // 空欄なら実行しない。config.json に平文で残る。
+    public string LockCommand { get; set; } = string.Empty;
+    // 解除時に実行するコマンド。書き方は LockCommand と同じ。
+    public string UnlockCommand { get; set; } = string.Empty;
 
     [JsonIgnore]
     public string ConfigPath { get; set; } = string.Empty;
@@ -112,6 +127,29 @@ public sealed class AppConfig
             {
                 loaded.SoundVolumePercent = 100;
             }
+
+            if (loaded.AutoLockIdleMinutes < 1)
+            {
+                loaded.AutoLockIdleMinutes = 1;
+            }
+
+            if (loaded.AutoLockIdleMinutes > 1440)
+            {
+                loaded.AutoLockIdleMinutes = 1440;
+            }
+
+            if (loaded.AutoLockSoundVolumePercent < 0)
+            {
+                loaded.AutoLockSoundVolumePercent = 0;
+            }
+
+            if (loaded.AutoLockSoundVolumePercent > 100)
+            {
+                loaded.AutoLockSoundVolumePercent = 100;
+            }
+
+            loaded.LockCommand ??= string.Empty;
+            loaded.UnlockCommand ??= string.Empty;
 
             return loaded;
         }

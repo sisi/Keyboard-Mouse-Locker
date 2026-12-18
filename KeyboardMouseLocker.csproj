@@ -4,6 +4,14 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
+    <!-- マルチディスプレイ対応：画面ごとにDPIが違う場合も、開いている画面の
+         DPIに合わせてネイティブに描画し直す。指定しないと SystemAware になり、
+         DPIの違う画面ではWindowsがビットマップを引き伸ばし・縮小して表示する
+         ため、設定画面が小さく(ぼやけて)見える。 -->
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <!-- exe 自体のアイコン(エクスプローラー、タスクバー、Alt+Tab)。
+         設定画面などのウィンドウにも、実行ファイルから取り出して使う。 -->
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <!-- Linux 上から Windows 向けにビルドするために必要 -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <Nullable>enable</Nullable>
@@ -14,7 +22,7 @@
     <RootNamespace>KeyboardMouseLocker</RootNamespace>
     <AssemblyTitle>Keyboard Mouse Locker</AssemblyTitle>
     <Product>Keyboard Mouse Locker</Product>
-    <Version>1.2.4</Version>
+    <Version>1.2.10</Version>
     <Description>キーボード・マウスをロックし、ロック中の操作をSlack / Discordに通知するWindows用ツール</Description>
   </PropertyGroup>
 

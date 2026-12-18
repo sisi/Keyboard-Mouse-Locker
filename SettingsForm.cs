@@ -42,10 +42,18 @@ public sealed class SettingsForm : Form
     private readonly ToggleSwitch _tglDetectDisplay = new();
     private readonly ToggleSwitch _tglShutdownDisplay = new();
     private readonly ToggleSwitch _tglDisableTouchpad = new();
+    private readonly ToggleSwitch _tglAutoLock = new();
+    private readonly ToggleSwitch _tglLockCommand = new();
+    private readonly TextBox _txtLockCommand = new() { Width = 444, BorderStyle = BorderStyle.FixedSingle, BackColor = Color.FromArgb(0xF5, 0xF5, 0xF7) };
+    private readonly TextBox _txtUnlockCommand = new() { Width = 444, BorderStyle = BorderStyle.FixedSingle, BackColor = Color.FromArgb(0xF5, 0xF5, 0xF7) };
+    private readonly RoundedButton _btnTestLockCommand = new() { Text = "ロック時をテスト", FillColor = Color.FromArgb(0xE5, 0xE5, 0xEA), ForeColor = TextColor };
+    private readonly RoundedButton _btnTestUnlockCommand = new() { Text = "解除時をテスト", FillColor = Color.FromArgb(0xE5, 0xE5, 0xEA), ForeColor = TextColor };
     private readonly TextBox _txtHotkey = new() { Width = 200, BorderStyle = BorderStyle.FixedSingle, BackColor = Color.FromArgb(0xF5, 0xF5, 0xF7) };
     private readonly NumericUpDown _numAggregate = new() { Minimum = 1, Maximum = 60, Width = 70 };
     private readonly NumericUpDown _numVolume = new() { Minimum = 0, Maximum = 100, Width = 70 };
     private readonly NumericUpDown _numShutdownDelay = new() { Minimum = 0, Maximum = 120, Width = 70 };
+    private readonly NumericUpDown _numAutoLockMinutes = new() { Minimum = 1, Maximum = 1440, Width = 70 };
+    private readonly NumericUpDown _numAutoLockVolume = new() { Minimum = 0, Maximum = 100, Width = 70 };
     private readonly RoundedButton _btnTest = new() { Text = "Slackテスト送信", FillColor = Color.FromArgb(0xE5, 0xE5, 0xEA), ForeColor = TextColor };
     private readonly RoundedButton _btnTestDiscord = new() { Text = "Discordテスト送信", FillColor = Color.FromArgb(0xE5, 0xE5, 0xEA), ForeColor = TextColor };
     private readonly RoundedButton _btnSave = new() { Text = "保存", DialogResult = DialogResult.OK, FillColor = Accent, ForeColor = Color.White };
@@ -55,7 +63,16 @@ public sealed class SettingsForm : Form
     public SettingsForm(AppConfig config)
     {
         _config = config;
+        // DPI対応：この画面のレイアウトは96 DPIを基準にピクセルで組んである。
+        // AutoScaleMode.Dpi + 基準96 DPIを明示することで、150%などの画面では
+        // 起動時に1.5倍に拡大され、別のDPIの画面へ移動したときも
+        // WM_DPICHANGEDで自動的に伸縮される。指定しないと、DPIの違う画面で
+        // Windowsがビットマップを縮小表示して小さく・ぼやけて見える。
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleDimensions = new SizeF(96F, 96F);
         Text = "Keyboard Mouse Locker 設定";
+        // タスクバーや Alt+Tab で見分けられるよう、アプリのアイコンを付ける
+        Icon = AppIcon.Load();
         Font = new Font("Segoe UI", 9F);
         BackColor = BgColor;
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -87,10 +104,16 @@ public sealed class SettingsForm : Form
         _tglDetectDisplay.Checked = _config.DetectDisplayChange;
         _tglShutdownDisplay.Checked = _config.ShutdownOnDisplayChange;
         _tglDisableTouchpad.Checked = _config.DisableTouchpadWhenLocked;
+        _tglAutoLock.Checked = _config.EnableAutoLock;
+        _tglLockCommand.Checked = _config.EnableLockCommand;
+        _txtLockCommand.Text = _config.LockCommand ?? string.Empty;
+        _txtUnlockCommand.Text = _config.UnlockCommand ?? string.Empty;
         _txtHotkey.Text = _config.Hotkey;
         _numAggregate.Value = _config.AggregateMinutes;
         _numVolume.Value = _config.SoundVolumePercent;
         _numShutdownDelay.Value = _config.ShutdownDelaySeconds;
+        _numAutoLockMinutes.Value = _config.AutoLockIdleMinutes;
+        _numAutoLockVolume.Value = _config.AutoLockSoundVolumePercent;
 
         int y = 16;
 
@@ -207,6 +230,41 @@ public sealed class SettingsForm : Form
         cardTheft.Height = cy + 12;
         y += cardTheft.Height + 12;
 
+        // ---- 自動ロック ----
+        var cardAutoLock = CreateCard("自動ロック", y, 200);
+        cy = 40;
+        cy = AddToggleRow(cardAutoLock, "無操作が続いたら自動でロックする", _tglAutoLock, cy);
+        cy = AddNumericRow(cardAutoLock, "無操作時間（分・既定60）", _numAutoLockMinutes, cy);
+        cy = AddNumericRow(cardAutoLock, "自動ロック時の音量（%・既定20）", _numAutoLockVolume, cy);
+        cardAutoLock.Height = cy + 12;
+        y += cardAutoLock.Height + 12;
+
+        // ---- ロック／解除時のコマンド ----
+        var cardCommand = CreateCard("ロック／解除時のコマンド", y, 200);
+        cy = 40;
+        cy = AddToggleRow(cardCommand, "ロック／解除時にコマンドを実行する", _tglLockCommand, cy);
+        cy = AddLabel(cardCommand, "ロック時に実行するコマンド（空欄なら実行しない）", cy);
+        _txtLockCommand.Location = new Point(16, cy);
+        cardCommand.Controls.Add(_txtLockCommand);
+        cy += 32;
+        cy = AddLabel(cardCommand, "解除時に実行するコマンド（空欄なら実行しない）", cy);
+        _txtUnlockCommand.Location = new Point(16, cy);
+        cardCommand.Controls.Add(_txtUnlockCommand);
+        cy += 32;
+        _btnTestLockCommand.Size = new Size(150, 34);
+        _btnTestLockCommand.Location = new Point(16, cy);
+        _btnTestLockCommand.Click += async (_, _) =>
+            await TestCommandAsync(_txtLockCommand, _btnTestLockCommand, "ロック時");
+        cardCommand.Controls.Add(_btnTestLockCommand);
+        _btnTestUnlockCommand.Size = new Size(150, 34);
+        _btnTestUnlockCommand.Location = new Point(176, cy);
+        _btnTestUnlockCommand.Click += async (_, _) =>
+            await TestCommandAsync(_txtUnlockCommand, _btnTestUnlockCommand, "解除時");
+        cardCommand.Controls.Add(_btnTestUnlockCommand);
+        cy += 46;
+        cardCommand.Height = cy + 12;
+        y += cardCommand.Height + 12;
+
         // ---- 保存 / キャンセル ----
         _btnSave.Size = new Size(120, 38);
         _btnSave.Location = new Point(240, y);
@@ -303,6 +361,14 @@ public sealed class SettingsForm : Form
         return path;
     }
 
+    // 角丸の半径を今の画面のDPIに合わせる。96 DPI基準の値を渡す。
+    // DPIが変わるとコントロールの大きさは自動で伸縮されるが、
+    // 描画で使う半径は固定値のままだと相対的に小さくなるため。
+    private static int DpiRadius(Control control, int baseRadius)
+    {
+        return (int)Math.Round(baseRadius * control.DeviceDpi / 96.0);
+    }
+
     // 角丸の白いカード
     private sealed class RoundedPanel : Panel
     {
@@ -316,7 +382,7 @@ public sealed class SettingsForm : Form
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             var rect = new Rectangle(0, 0, Width - 1, Height - 1);
-            using var path = RoundedRect(rect, 14);
+            using var path = RoundedRect(rect, DpiRadius(this, 14));
             using var brush = new SolidBrush(BackColor);
             e.Graphics.FillPath(brush, path);
             using var pen = new Pen(CardBorder);
@@ -328,7 +394,7 @@ public sealed class SettingsForm : Form
             base.OnResize(e);
             if (Width > 0 && Height > 0)
             {
-                using var path = RoundedRect(new Rectangle(0, 0, Width, Height), 14);
+                using var path = RoundedRect(new Rectangle(0, 0, Width, Height), DpiRadius(this, 14));
                 Region = new Region(path);
             }
         }
@@ -417,7 +483,7 @@ public sealed class SettingsForm : Form
             // 黒く残る(ボタンは四角いウィンドウのため)。
             if (Width > 0 && Height > 0)
             {
-                using var path = RoundedRect(new Rectangle(0, 0, Width, Height), 10);
+                using var path = RoundedRect(new Rectangle(0, 0, Width, Height), DpiRadius(this, 10));
                 Region = new Region(path);
             }
         }
@@ -426,7 +492,7 @@ public sealed class SettingsForm : Form
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             var rect = new Rectangle(0, 0, Width - 1, Height - 1);
-            using var path = RoundedRect(rect, 10);
+            using var path = RoundedRect(rect, DpiRadius(this, 10));
             Color fill = Enabled ? FillColor : Color.FromArgb(0xC7, 0xC7, 0xCC);
             using var brush = new SolidBrush(fill);
             e.Graphics.FillPath(brush, path);
@@ -516,10 +582,16 @@ public sealed class SettingsForm : Form
         _config.DetectDisplayChange = _tglDetectDisplay.Checked;
         _config.ShutdownOnDisplayChange = _tglShutdownDisplay.Checked;
         _config.DisableTouchpadWhenLocked = _tglDisableTouchpad.Checked;
+        _config.EnableAutoLock = _tglAutoLock.Checked;
+        _config.EnableLockCommand = _tglLockCommand.Checked;
+        _config.LockCommand = _txtLockCommand.Text.Trim();
+        _config.UnlockCommand = _txtUnlockCommand.Text.Trim();
         _config.Hotkey = _txtHotkey.Text.Trim();
         _config.AggregateMinutes = (int)_numAggregate.Value;
         _config.SoundVolumePercent = (int)_numVolume.Value;
         _config.ShutdownDelaySeconds = (int)_numShutdownDelay.Value;
+        _config.AutoLockIdleMinutes = (int)_numAutoLockMinutes.Value;
+        _config.AutoLockSoundVolumePercent = (int)_numAutoLockVolume.Value;
     }
 
     private async Task TestSlackAsync()
@@ -565,6 +637,34 @@ public sealed class SettingsForm : Form
         finally
         {
             _btnTestDiscord.Enabled = true;
+        }
+    }
+
+    // 入力中のコマンドをその場で実際に実行して確かめる。
+    // 保存前でも、トグルが OFF でも、テストとして実行する。
+    private async Task TestCommandAsync(TextBox textBox, RoundedButton button, string timing)
+    {
+        string command = textBox.Text.Trim();
+        if (command.Length == 0)
+        {
+            MessageBox.Show($"{timing}コマンドが入力されていません。",
+                "Keyboard Mouse Locker", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        button.Enabled = false;
+        _lblStatus.Text = $"{timing}コマンドを実行中...";
+        try
+        {
+            string result = await MainForm.RunCommandAsync(command, timeoutSeconds: 10);
+            _lblStatus.Text = $"{timing}コマンド: {result}";
+            Logger.Log(_lblStatus.Text);
+            MessageBox.Show(_lblStatus.Text, "Keyboard Mouse Locker", MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+        }
+        finally
+        {
+            button.Enabled = true;
         }
     }
 }

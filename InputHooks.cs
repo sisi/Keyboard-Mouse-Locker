@@ -106,6 +106,23 @@ internal static class NativeMethods
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool DestroyCursor(IntPtr hcur);
+
+    // 無操作時間の取得用。Windows 全体の最終入力時刻(ティックカウント)を返す。
+    // 自動ロックの判定に使う。1秒に1回の問い合わせで負荷はほぼない。
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetLastInputInfo(ref LastInputInfo plii);
+
+    // セッション変化(ワークステーションのロック/解除など)の通知登録用。
+    // 修飾キーの keyup を取りこぼして状態が固まるのを防ぐため、
+    // 変化があったら追っている状態をリセットする。
+    [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool WTSRegisterSessionNotification(IntPtr hWnd, uint dwFlags);
+
+    [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool WTSUnRegisterSessionNotification(IntPtr hWnd);
 }
 
 // USB デバイスインタフェースの通知フィルタ。Name は可変長なので
@@ -118,6 +135,14 @@ internal struct DevBroadcastDeviceInterface
     public int Reserved;
     public Guid ClassGuid;
     public char Name;
+}
+
+// GetLastInputInfo 用。DwTime は最終入力時のティックカウント。
+[StructLayout(LayoutKind.Sequential)]
+internal struct LastInputInfo
+{
+    public uint CbSize;
+    public uint DwTime;
 }
 
 /// <summary>
@@ -187,6 +212,18 @@ public sealed class InputHooks : IDisposable
     public Hotkey Hotkey { get; set; } = new Hotkey { Ctrl = true, Alt = true, Key = (int)'X', KeyName = "X" };
 
     public event Action? HotkeyPressed;
+
+    // 追っている修飾キーの状態を全部リセットする。スリープ復帰や
+    // ワークステーションのロック/解除など、keyup を取りこぼしやすい
+    // 場面で MainForm から呼ばれる。固まった「押されたまま」を消すため。
+    public void ResetModifierState()
+    {
+        _ctrlDown = false;
+        _altDown = false;
+        _shiftDown = false;
+        _winDown = false;
+        _hotkeyKeyDown = false;
+    }
 
     public InputHooks()
     {
@@ -276,6 +313,7 @@ public sealed class InputHooks : IDisposable
 
     private void UpdateModifierState(int vkCode, bool down)
     {
+        bool isModifier = true;
         switch (vkCode)
         {
             case VK_CONTROL:
@@ -297,6 +335,17 @@ public sealed class InputHooks : IDisposable
             case VK_RWIN:
                 _winDown = down;
                 break;
+            default:
+                isModifier = false;
+                break;
+        }
+
+        if (isModifier && !down)
+        {
+            // 修飾キーが離れたらホットキーの組み合わせは終わり。
+            // 本体キーの keyup を取りこぼしていた場合でも、次の押下が
+            // 「オートリピート」と誤判定されて無視されないようにする。
+            _hotkeyKeyDown = false;
         }
     }
 
@@ -307,17 +356,31 @@ public sealed class InputHooks : IDisposable
             return false;
         }
 
-        // 自分で追った状態を主とし、GetAsyncKeyState は補助にする。
-        // ロック中は OS の状態が信用できない(握りつぶした修飾キーが
-        // OS に届いていない)ため、追った状態が true なら押下とみなす。
-        // 逆に、アプリ起動前に押されていた修飾キーなど、追った状態が
-        // 取りこぼした場合は OS の状態が true なら押下とみなす。
-        bool ctrlDown = _ctrlDown || NativeMethods.GetAsyncKeyState(VK_CONTROL) < 0;
-        bool altDown = _altDown || NativeMethods.GetAsyncKeyState(VK_MENU) < 0;
-        bool shiftDown = _shiftDown || NativeMethods.GetAsyncKeyState(VK_SHIFT) < 0;
-        bool winDown = _winDown
-            || NativeMethods.GetAsyncKeyState(VK_LWIN) < 0
-            || NativeMethods.GetAsyncKeyState(VK_RWIN) < 0;
+        // 修飾キーの状態の見方:
+        // - キーを握りつぶしていない間(解除中など)は、OS の状態
+        //   (GetAsyncKeyState)が正しい。自分で追った状態は、Ctrl+Alt+Del や
+        //   UAC のセキュアデスクトップ、スリープ復帰などで keyup を
+        //   取りこぼすと「押されたまま」に固まることがあるため、ここでは
+        //   使わない(固まると Ctrl+X だけでホットキーが成立してしまう)。
+        // - ロック中でキーを握りつぶしている間は、OS には修飾キーの
+        //   keydown が届かず「押されていない」と返るため、自分で追った
+        //   状態を主とし、OS の状態を補助にする。
+        bool swallowing = IsLocked && LockKeyboard;
+        bool ctrlDown = swallowing
+            ? _ctrlDown || NativeMethods.GetAsyncKeyState(VK_CONTROL) < 0
+            : NativeMethods.GetAsyncKeyState(VK_CONTROL) < 0;
+        bool altDown = swallowing
+            ? _altDown || NativeMethods.GetAsyncKeyState(VK_MENU) < 0
+            : NativeMethods.GetAsyncKeyState(VK_MENU) < 0;
+        bool shiftDown = swallowing
+            ? _shiftDown || NativeMethods.GetAsyncKeyState(VK_SHIFT) < 0
+            : NativeMethods.GetAsyncKeyState(VK_SHIFT) < 0;
+        bool winDown = swallowing
+            ? _winDown
+                || NativeMethods.GetAsyncKeyState(VK_LWIN) < 0
+                || NativeMethods.GetAsyncKeyState(VK_RWIN) < 0
+            : NativeMethods.GetAsyncKeyState(VK_LWIN) < 0
+                || NativeMethods.GetAsyncKeyState(VK_RWIN) < 0;
 
         if (Hotkey.Ctrl && !ctrlDown)
         {
@@ -396,9 +459,16 @@ public sealed class InputHooks : IDisposable
                         return (IntPtr)1;
                     }
 
-                    _hotkeyKeyDown = true;
                     if (IsHotkey(vkCode))
                     {
+                        // 実際にホットキーが成立したときだけ「押下中」にする。
+                        // 修飾キーが揃う前に本体キーを押してしまった場合
+                        // (XがAltより一瞬早い等)にまで押下中にすると、その後
+                        // 修飾キーを揃えてもオートリピートが全部無視され、
+                        // 一度離して押し直さないと反応しなくなる。
+                        // 成立したときだけ押下中にすれば、押し順が少し
+                        // ずれても、全部そろった時点でオートリピートで成立する。
+                        _hotkeyKeyDown = true;
                         HotkeyPressed?.Invoke();
                         return (IntPtr)1;
                     }
